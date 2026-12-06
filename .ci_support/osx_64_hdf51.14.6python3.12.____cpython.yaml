@@ -29,7 +29,7 @@ libcurl:
 libopenimageio:
 - '3.2'
 llvm_openmp:
-- '21'
+- '22'
 macos_machine:
 - x86_64-apple-darwin13.4.0
 numpy:
@@ -43,6 +43,6 @@ pin_run_as_build:
 python:
 - 3.12.* *_cpython
 pytorch:
-- '2.14'
+- '2.15'
 target_platform:
 - osx-64
