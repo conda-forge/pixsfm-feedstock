@@ -1,0 +1,89 @@
+diff --git a/pixsfm/features/models/dsift.py b/pixsfm/features/models/dsift.py
+index 71ce0d4..90f714a 100644
+--- a/pixsfm/features/models/dsift.py
++++ b/pixsfm/features/models/dsift.py
+@@ -1,13 +1,80 @@
++import math
+ import torch
++import torch.nn.functional as F
+ from .base_model import BaseModel
+ from typing import List
+ import PIL
+ from torchvision import transforms
+ 
+-try:
+-    from kornia.feature import DenseSIFTDescriptor
+-except ImportError:
+-    raise ImportError("Dense SIFT requires kornia>=0.6.4")
++
++class DenseSIFTDescriptor(torch.nn.Module):
++    """Dense SIFT descriptor, as computed by kornia 0.6.4 to 0.8.x.
++
++    Vendored (kornia is Apache-2.0) because kornia 0.9 changed the descriptor
++    (dilated spatial pooling, new gradient, histogram and normalisation code),
++    which changes all pixsfm features and refinement results.
++    """
++
++    def __init__(self, num_ang_bins: int = 8, num_spatial_bins: int = 4,
++                 spatial_bin_size: int = 4, rootsift: bool = True,
++                 clipval: float = 0.2, stride: int = 1, padding: int = 1):
++        super().__init__()
++        self.eps = 1e-10
++        self.num_ang_bins = num_ang_bins
++        self.clipval = clipval
++        self.rootsift = rootsift
++        self.stride = stride
++        self.pad = padding
++
++        # Triangular (bilinear) pooling kernel of one spatial bin.
++        ks_2 = float(spatial_bin_size) / 2.0
++        xc2 = ks_2 - (torch.arange(spatial_bin_size).float() + 0.5 - ks_2).abs()
++        nw = torch.outer(xc2, xc2) / (ks_2 ** 2)
++        self.register_buffer("bin_pooling_weight", nw.reshape(1, 1, *nw.shape))
++        self.bin_pooling_pad = (nw.size(0) // 2, nw.size(1) // 2)
++
++        # Gathers the neighbouring bins into channels (adjacent bins, no dilation).
++        numel = num_ang_bins * num_spatial_bins ** 2
++        self.register_buffer("reshape_weight", torch.eye(numel).view(
++            numel, num_ang_bins, num_spatial_bins, num_spatial_bins))
++
++        # Normalised central-difference kernels for x and y.
++        diff = torch.tensor([[-0.0, 0.0, 0.0], [-1.0, 0.0, 1.0], [-0.0, 0.0, 0.0]])
++        kernel = torch.stack([diff, diff.t()])
++        kernel = kernel / kernel.abs().sum(dim=-1).sum(dim=-1)[..., None, None]
++        self.register_buffer("grad_kernel", kernel[:, None])
++
++    def forward(self, input: torch.Tensor) -> torch.Tensor:
++        b, c, h, w = input.shape
++        padded = F.pad(input.reshape(b * c, 1, h, w), [1, 1, 1, 1], "replicate")
++        grads = F.conv2d(padded, self.grad_kernel.to(input)).reshape(b, c, 2, h, w)
++        gx = grads[:, :, 0]
++        gy = grads[:, :, 1]
++        mag = torch.sqrt(gx * gx + gy * gy + self.eps)
++        two_pi = 2.0 * torch.tensor(math.pi, dtype=input.dtype, device=input.device)
++        ori = torch.atan2(gy, gx + self.eps) + two_pi
++        o_big = float(self.num_ang_bins) * ori / two_pi
++
++        bo0_big_ = torch.floor(o_big)
++        wo1_big_ = o_big - bo0_big_
++        bo0_big = bo0_big_ % self.num_ang_bins
++        bo1_big = (bo0_big + 1) % self.num_ang_bins
++        wo0_big = (1.0 - wo1_big_) * mag
++        wo1_big = wo1_big_ * mag
++        bin_weight = self.bin_pooling_weight.to(input)
++        ang_bins = torch.cat([
++            F.conv2d((bo0_big == i).to(input.dtype) * wo0_big
++                     + (bo1_big == i).to(input.dtype) * wo1_big,
++                     bin_weight, padding=self.bin_pooling_pad)
++            for i in range(self.num_ang_bins)], 1)
++
++        out = F.conv2d(ang_bins, self.reshape_weight.to(input),
++                       stride=self.stride, padding=self.pad)
++        out = F.normalize(out, dim=1, p=2).clamp_(0, float(self.clipval))
++        out = F.normalize(out, dim=1, p=2)
++        if self.rootsift:
++            out = torch.sqrt(F.normalize(out, p=1) + self.eps)
++        return out
+ 
+ 
+ class DSIFT(BaseModel):
