@@ -1,0 +1,146 @@
+diff --git a/pixsfm/bundle_adjustment/bindings.cc b/pixsfm/bundle_adjustment/bindings.cc
+index c5f9232..0166e3b 100644
+--- a/pixsfm/bundle_adjustment/bindings.cc
++++ b/pixsfm/bundle_adjustment/bindings.cc
+@@ -62,7 +62,13 @@ void bind_bundle_adjustment(py::module& m) {
+           .def_readwrite("apply_sqrt", &CostMapConfig::apply_sqrt)
+           .def_readwrite("dense_cut_size", &CostMapConfig::dense_cut_size)
+           .def_readwrite("num_threads", &CostMapConfig::num_threads)
+-          .def_readwrite("loss", &CostMapConfig::loss, py::keep_alive<1, 2>());
++          .def_property(
++              "loss", [](const CostMapConfig& self) { return self.loss; },
++              py::cpp_function(
++                  [](CostMapConfig& self, std::shared_ptr<ceres::LossFunction> loss) {
++                    self.loss = std::move(loss);
++                  },
++                  py::keep_alive<1, 2>()));
+   make_dataclass(costmapconf);
+ 
+   auto refconf =
+@@ -74,8 +80,13 @@ void bind_bundle_adjustment(py::module& m) {
+           .def_readwrite("num_threads", &ReferenceConfig::num_threads)
+           .def_readwrite("compute_offsets3D",
+                          &ReferenceConfig::compute_offsets3D)
+-          .def_readwrite("loss", &ReferenceConfig::loss,
+-                         py::keep_alive<1, 2>());
++          .def_property(
++              "loss", [](const ReferenceConfig& self) { return self.loss; },
++              py::cpp_function(
++                  [](ReferenceConfig& self, std::shared_ptr<ceres::LossFunction> loss) {
++                    self.loss = std::move(loss);
++                  },
++                  py::keep_alive<1, 2>()));
+   make_dataclass(refconf);
+ 
+   py::class_<BundleAdjustmentSetup>(m, "BundleAdjustmentSetup")
+@@ -130,8 +141,13 @@ void bind_bundle_adjustment(py::module& m) {
+                          &BundleOptimizerOptions::min_track_length)
+           .def_readwrite("print_summary",
+                          &BundleOptimizerOptions::print_summary)
+-          .def_readwrite("loss", &BundleOptimizerOptions::loss,
+-                         py::keep_alive<1, 2>());
++          .def_property(
++              "loss", [](const BundleOptimizerOptions& self) { return self.loss; },
++              py::cpp_function(
++                  [](BundleOptimizerOptions& self, std::shared_ptr<ceres::LossFunction> loss) {
++                    self.loss = std::move(loss);
++                  },
++                  py::keep_alive<1, 2>()));
+   make_dataclass(ba_options);
+ 
+   auto frba = py::class_<FeatureReferenceBundleOptimizer>(
+diff --git a/pixsfm/features/bindings.cc b/pixsfm/features/bindings.cc
+index a7a503e..45ebabc 100644
+--- a/pixsfm/features/bindings.cc
++++ b/pixsfm/features/bindings.cc
+@@ -188,21 +188,23 @@ void BindFeatureTemplate(py::module& m, std::string type_suffix) {
+       .def("reserved_memory", &FView::ReservedMemory,
+            "Estimate reserved memory of this view.");
+ 
++  // No keep_alive<0, N> on these overloads: pybind11 3.1.0 runs keep_alive on the
++  // TRY_NEXT_OVERLOAD sentinel when an earlier overload rejects the arguments and
++  // segfaults (fixed upstream in pybind/pybind11#6183). FeatureView only keeps a
++  // pointer to the feature set, so the second argument never needed keeping alive.
+   m.def(
+       "FeatureView",
+       [](FSet* feature_set, colmap::Reconstruction* reconstruction) {
+         return std::move(FView(feature_set, reconstruction));
+       },
+-      py::arg("feature_set").noconvert(), py::arg("reconstruction"),
+-      py::keep_alive<0, 2>());
++      py::arg("feature_set").noconvert(), py::arg("reconstruction"));
+ 
+   m.def(
+       "FeatureView",
+       [](FSet* feature_set, const Graph* graph) {
+         return std::move(FView(feature_set, graph));
+       },
+-      py::arg("feature_set").noconvert(), py::arg("graph").noconvert(),
+-      py::keep_alive<0, 2>());
++      py::arg("feature_set").noconvert(), py::arg("graph").noconvert());
+ 
+   m.def(
+       "FeatureView",
+@@ -211,15 +213,14 @@ void BindFeatureTemplate(py::module& m, std::string type_suffix) {
+         return std::move(FView(feature_set, graph, required_nodes));
+       },
+       py::arg("feature_set").noconvert(), py::arg("graph").noconvert(),
+-      py::arg("required_nodes"), py::keep_alive<0, 2>());
++      py::arg("required_nodes"));
+ 
+   m.def(
+       "FeatureView",
+       [](FSet* feature_set, std::unordered_set<std::string>& image_names) {
+         return std::move(FView(feature_set, image_names));
+       },
+-      py::arg("feature_set").noconvert(), py::arg("image_names"),
+-      py::keep_alive<0, 2>());
++      py::arg("feature_set").noconvert(), py::arg("image_names"));
+ 
+   m.def(
+       "FeatureView",
+@@ -228,7 +229,7 @@ void BindFeatureTemplate(py::module& m, std::string type_suffix) {
+         return std::move(FView(feature_set, reconstruction, point3D_ids));
+       },
+       py::arg("feature_set").noconvert(), py::arg("reconstruction"),
+-      py::arg("point3D_ids"), py::keep_alive<0, 2>());
++      py::arg("point3D_ids"));
+ 
+   py::class_<FManager>(m, ("FeatureManager" + type_suffix).c_str())
+       .def(py::init<std::vector<int>, py::array_t<dtype>>())
+diff --git a/pixsfm/localization/bindings.cc b/pixsfm/localization/bindings.cc
+index 48816e7..c8c9822 100644
+--- a/pixsfm/localization/bindings.cc
++++ b/pixsfm/localization/bindings.cc
+@@ -67,8 +67,13 @@ void bind_localization(py::module& m) {
+   auto qba_options =
+       py::class_<QueryBundleOptimizerOptions>(m, "QueryBundleOptimizerOptions")
+           .def(py::init<>())
+-          .def_readwrite("loss", &QueryBundleOptimizerOptions::loss,
+-                         py::keep_alive<1, 2>())
++          .def_property(
++              "loss", [](const QueryBundleOptimizerOptions& self) { return self.loss; },
++              py::cpp_function(
++                  [](QueryBundleOptimizerOptions& self, std::shared_ptr<ceres::LossFunction> loss) {
++                    self.loss = std::move(loss);
++                  },
++                  py::keep_alive<1, 2>()))
+           .def_readwrite("solver", &QueryBundleOptimizerOptions::solver_options)
+           .def_readwrite("refine_focal_length",
+                          &QueryBundleOptimizerOptions::refine_focal_length)
+@@ -84,8 +89,13 @@ void bind_localization(py::module& m) {
+       py::class_<QueryKeypointOptimizerOptions>(m,
+                                                 "QueryKeypointOptimizerOptions")
+           .def(py::init<>())
+-          .def_readwrite("loss", &QueryKeypointOptimizerOptions::loss,
+-                         py::keep_alive<1, 2>())
++          .def_property(
++              "loss", [](const QueryKeypointOptimizerOptions& self) { return self.loss; },
++              py::cpp_function(
++                  [](QueryKeypointOptimizerOptions& self, std::shared_ptr<ceres::LossFunction> loss) {
++                    self.loss = std::move(loss);
++                  },
++                  py::keep_alive<1, 2>()))
+           .def_readwrite("solver",
+                          &QueryKeypointOptimizerOptions::solver_options)
+           .def_readwrite("bound", &QueryKeypointOptimizerOptions::bound)

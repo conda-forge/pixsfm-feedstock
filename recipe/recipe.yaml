@@ -35,6 +35,14 @@ source:
     - colmap4.patch
     # pkg_resources was removed from setuptools 82
     - no-pkg-resources.patch
+    # pybind11 3.1: keep_alive is rejected on def_property/def_readwrite, and
+    # keep_alive<0, N> on overloaded functions segfaults (pybind/pybind11#6183)
+    - pybind11-keep-alive.patch
+    # newer clang rejects `::template` without a template argument list
+    - fix-clang22.patch
+    # kornia 0.9 changed DenseSIFTDescriptor, which shifts pixsfm's dsift features
+    # and all refinement results; vendor the kornia <=0.8 implementation instead
+    - vendor-dsift.patch
 
 build:
   number: ${{ build_prio }}
