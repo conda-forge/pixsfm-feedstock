@@ -4,9 +4,10 @@ context:
   name: pixsfm
   version: "1.0.0"
   build_number: 30
-  # Prioritize gpu build if cudatoolkit can be installed (through __cuda virtual package)
   processor: ${{ "gpu" if cuda_compiler_version != "None" else "cpu" }}
-  build: ${{ build_number + 100 if cuda_compiler_version != "None" else build_number }}
+  # Prioritize gpu build if cudatoolkit can be installed (through __cuda virtual package).
+  # Not named build/build_num/number: the autotick bot overwrites those context keys.
+  build_prio: ${{ build_number + 100 if cuda_compiler_version != "None" else build_number }}
 
 package:
   name: pixsfm
@@ -36,8 +37,8 @@ source:
     - no-pkg-resources.patch
 
 build:
-  number: ${{ build }}
-  string: ${{ processor }}h${{ hash }}_${{ build }}
+  number: ${{ build_prio }}
+  string: ${{ processor }}h${{ hash }}_${{ build_prio }}
   skip: win
   script:
     env:
