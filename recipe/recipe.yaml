@@ -6,7 +6,7 @@ context:
   build_number: 30
   # Prioritize gpu build if cudatoolkit can be installed (through __cuda virtual package)
   processor: ${{ "gpu" if cuda_compiler_version != "None" else "cpu" }}
-  build: 30
+  build: ${{ build_number + 100 if cuda_compiler_version != "None" else build_number }}
 
 package:
   name: pixsfm
@@ -32,12 +32,18 @@ source:
       then: no-embed.patch
     # port to COLMAP 4.x / pycolmap 4.x (and hloc with pycolmap >= 3.13)
     - colmap4.patch
+    # pkg_resources was removed from setuptools 82
+    - no-pkg-resources.patch
 
 build:
   number: ${{ build }}
   string: ${{ processor }}h${{ hash }}_${{ build }}
   skip: win
-  script: ${{ PYTHON }} -m pip install . --no-deps -vv
+  script:
+    env:
+      # upstream declares cmake_minimum_required(VERSION 3.0), which CMake 4 rejects
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+    content: ${{ PYTHON }} -m pip install . --no-deps -vv
   dynamic_linking:
     overlinking_behavior: error
 
@@ -45,7 +51,7 @@ requirements:
   build:
     - ${{ stdlib('c') }}
     - ${{ compiler('cxx') }}
-    - cmake <4
+    - cmake
     - make
     - git
     - if: osx
@@ -62,11 +68,13 @@ requirements:
         - pybind11
   host:
     - hdf5
-    - pybind11 3.0.1.*
+    - pybind11
+    - pybind11-abi
     - highfive <3
     - cpp-half
     - python
     - pip
+    # setup.py uses distutils.version.LooseVersion
     - setuptools <82
     - eigen
     - eigen-abi-devel
@@ -111,7 +119,6 @@ requirements:
     - omegaconf
     - packaging
     - hloc
-    - setuptools <82
     - if: cuda_compiler_version != "None"
       then: __cuda >=${{ cuda_compiler_version }}
 
